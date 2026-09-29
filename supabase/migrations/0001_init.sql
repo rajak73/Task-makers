@@ -12,7 +12,6 @@
 --   * All mutations go through SECURITY DEFINER functions whose EXECUTE
 --     privilege is granted only to `service_role` (used by the server).
 
-create extension if not exists pgcrypto;
 
 -- ---------------------------------------------------------------------------
 -- Tables
