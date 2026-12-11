@@ -70,6 +70,34 @@ describe("AI route pipeline", () => {
     expect(await balance()).toBe(1);
   });
 
+  test("if recording the charge fails after Claude answered, the user still gets the result", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const settle = vi.spyOn(store, "settleUsage").mockRejectedValue(new Error("db unavailable"));
+    try {
+      const res = await handleAiRequest(req(validBody("req-settle-01")), { action: "solve", schema: SolveRequest, run: okRun });
+      expect(res.status).toBe(200);
+      const json = await res.json();
+      expect(json.data).toEqual({ answer: "9.9 m/s" });
+      expect(json.meta).toMatchObject({ charged: 2, balance: 1 });
+      expect(settle).toHaveBeenCalledTimes(3); // first try + 2 retries
+      // The hold stays pending; the stale-hold sweep refunds it later rather than over-charging.
+      const usage = await db.query<{ status: string }>("select status from public.usage_events where request_id = 'req-settle-01'");
+      expect(usage.rows[0].status).toBe("pending");
+    } finally {
+      settle.mockRestore();
+      errors.mockRestore();
+    }
+  });
+
+  test("the balance in the response comes from one profile check plus a plain read", async () => {
+    const ensure = vi.spyOn(store, "ensureProfile");
+    const res = await handleAiRequest(req(validBody("req-once-0001")), { action: "solve", schema: SolveRequest, run: okRun });
+    expect(res.status).toBe(200);
+    expect((await res.json()).meta.balance).toBe(1);
+    expect(ensure).toHaveBeenCalledTimes(1);
+    ensure.mockRestore();
+  });
+
   test("a failed Claude call is not charged", async () => {
     const run = async () => {
       throw new HttpError(504, "timeout", "ai_timeout");

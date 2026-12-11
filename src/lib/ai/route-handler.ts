@@ -56,7 +56,7 @@ export async function handleAiRequest<S extends z.ZodType<ImageField & { request
       }
     }
 
-    await getAccount(user); // make sure the profile (and free credits) exist
+    const account = await getAccount(user); // make sure the profile (and free credits) exist
     const store = getBillingStore();
     let outcome;
     try {
@@ -73,10 +73,15 @@ export async function handleAiRequest<S extends z.ZodType<ImageField & { request
       throw err;
     }
 
-    const account = await getAccount(user);
+    // A plain read, not a second ensure_profile call. If it fails, estimate from the balance we
+    // read before the hold; the result itself must still reach the user.
+    const balance = await store.getCredits(user.id).catch((err) => {
+      console.error("Failed to read balance after AI action", err);
+      return null;
+    });
     return Response.json({
       data: outcome.result.data,
-      meta: { ...outcome.result.meta, charged: outcome.charged, balance: account.credits },
+      meta: { ...outcome.result.meta, charged: outcome.charged, balance: balance ?? Math.max(0, account.credits - outcome.charged) },
     });
   } catch (err) {
     return errorResponse(err);

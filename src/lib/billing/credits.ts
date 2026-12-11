@@ -19,6 +19,7 @@ export class DuplicateRequestError extends Error {
  *     rejects a re-used request id so double submissions are never charged twice).
  *  2. Run the action.
  *  3. On success keep the charge; on any failure refund it in full.
+ * `settled` is false only when the charge couldn't be recorded after a successful call.
  */
 export async function runChargedAction<T>(opts: {
   store: BillingStore;
@@ -26,7 +27,7 @@ export async function runChargedAction<T>(opts: {
   requestId: string;
   action: AiAction;
   run: () => Promise<T>;
-}): Promise<{ result: T; charged: number }> {
+}): Promise<{ result: T; charged: number; settled: boolean }> {
   const { store, userId, requestId, action, run } = opts;
   const cost = ACTION_COSTS[action];
 
@@ -44,6 +45,28 @@ export async function runChargedAction<T>(opts: {
     });
     throw err;
   }
-  await store.settleUsage(userId, requestId, true);
-  return { result, charged: cost };
+  // The model already answered: a failure to record the charge must not cost the user the
+  // result. Retry briefly; if it still fails, return the result anyway. The hold stays pending
+  // and the stale-hold sweep in reserve_credits refunds it after 15 minutes (the user is never
+  // over-charged, at worst this one action is free).
+  const settled = await settleWithRetry(store, userId, requestId);
+  return { result, charged: cost, settled };
+}
+
+/** Delays between settle attempts after a successful call (ms). Exported for tests. */
+export const SETTLE_RETRY_DELAYS_MS = [200, 1000];
+
+async function settleWithRetry(store: BillingStore, userId: string, requestId: string): Promise<boolean> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await store.settleUsage(userId, requestId, true);
+      return true;
+    } catch (err) {
+      if (attempt >= SETTLE_RETRY_DELAYS_MS.length) {
+        console.error(`Failed to settle credit hold for request ${requestId}; the 15-minute sweep will refund it`, err);
+        return false;
+      }
+      await new Promise((resolve) => setTimeout(resolve, SETTLE_RETRY_DELAYS_MS[attempt]));
+    }
+  }
 }
