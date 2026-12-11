@@ -5,7 +5,7 @@
  * Map with a shared store (e.g. Redis/Upstash) behind the same interface.
  */
 
-type Bucket = { hits: number[] };
+type Bucket = { hits: number[]; windowMs: number };
 const buckets = new Map<string, Bucket>();
 
 export type RateLimitRule = { limit: number; windowMs: number };
@@ -17,7 +17,8 @@ export const RATE_LIMITS = {
 } satisfies Record<string, RateLimitRule>;
 
 export function checkRateLimit(key: string, rule: RateLimitRule, now = Date.now()): { ok: boolean; retryAfterSec: number } {
-  const bucket = buckets.get(key) ?? { hits: [] };
+  const bucket = buckets.get(key) ?? { hits: [], windowMs: rule.windowMs };
+  bucket.windowMs = rule.windowMs;
   bucket.hits = bucket.hits.filter((t) => now - t < rule.windowMs);
   if (bucket.hits.length >= rule.limit) {
     const retryAfterSec = Math.max(1, Math.ceil((rule.windowMs - (now - bucket.hits[0])) / 1000));
@@ -27,8 +28,8 @@ export function checkRateLimit(key: string, rule: RateLimitRule, now = Date.now(
   bucket.hits.push(now);
   buckets.set(key, bucket);
   if (buckets.size > 10_000) {
-    // Opportunistic cleanup of idle keys.
-    for (const [k, b] of buckets) if (b.hits.every((t) => now - t >= rule.windowMs)) buckets.delete(k);
+    // Opportunistic cleanup of idle keys, each judged by its own rule's window.
+    for (const [k, b] of buckets) if (b.hits.every((t) => now - t >= b.windowMs)) buckets.delete(k);
   }
   return { ok: true, retryAfterSec: 0 };
 }
