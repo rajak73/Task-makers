@@ -28,6 +28,8 @@ export type NewPayment = {
 
 export interface BillingStore {
   ensureProfile(userId: string, email: string | null, freeCredits: number): Promise<ProfileRow>;
+  /** Current balance, read-only (null if there is no profile). */
+  getCredits(userId: string): Promise<number | null>;
   reserveCredits(userId: string, requestId: string, action: string, cost: number): Promise<ReserveResult>;
   settleUsage(userId: string, requestId: string, success: boolean): Promise<SettleResult>;
   createPayment(p: NewPayment): Promise<void>;
@@ -36,8 +38,11 @@ export interface BillingStore {
   recordWebhookEvent(eventId: string, eventType: string): Promise<boolean>;
 }
 
-type RpcClient = {
-  rpc(fn: string, args: Record<string, unknown>): PromiseLike<{ data: unknown; error: { message: string } | null }>;
+type QueryResult = PromiseLike<{ data: unknown; error: { message: string } | null }>;
+/** The parts of the Supabase client the store uses. */
+export type RpcClient = {
+  rpc(fn: string, args: Record<string, unknown>): QueryResult;
+  from(table: "profiles"): { select(columns: "credits"): { eq(column: "id", value: string): { maybeSingle(): QueryResult } } };
 };
 
 /** Implementation over Supabase (service-role client). */
@@ -52,6 +57,11 @@ export class SupabaseBillingStore implements BillingStore {
 
   ensureProfile(userId: string, email: string | null, freeCredits: number) {
     return this.call<ProfileRow>("ensure_profile", { p_user_id: userId, p_email: email, p_free_credits: freeCredits });
+  }
+  async getCredits(userId: string) {
+    const { data, error } = await this.client.from("profiles").select("credits").eq("id", userId).maybeSingle();
+    if (error) throw new Error(`profiles read failed: ${error.message}`);
+    return (data as { credits: number } | null)?.credits ?? null;
   }
   reserveCredits(userId: string, requestId: string, action: string, cost: number) {
     return this.call<ReserveResult>("reserve_credits", { p_user_id: userId, p_request_id: requestId, p_action: action, p_cost: cost });
@@ -105,6 +115,10 @@ export class SqlBillingStore implements BillingStore {
   async ensureProfile(userId: string, email: string | null, freeCredits: number) {
     const { rows } = await this.query("select * from public.ensure_profile($1, $2, $3)", [userId, email, freeCredits]);
     return rows[0] as unknown as ProfileRow;
+  }
+  async getCredits(userId: string) {
+    const { rows } = await this.query("select credits from public.profiles where id = $1", [userId]);
+    return rows[0] ? Number(rows[0].credits) : null;
   }
   reserveCredits(userId: string, requestId: string, action: string, cost: number) {
     return this.scalar<ReserveResult>("select public.reserve_credits($1, $2, $3, $4)", [userId, requestId, action, cost]);
