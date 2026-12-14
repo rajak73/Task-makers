@@ -1,6 +1,7 @@
 import { getBillingStore } from "@/lib/billing/server";
 import { processRazorpayWebhook } from "@/lib/billing/webhook";
 import { jsonError } from "@/lib/http";
+import { clientIpFromHeaders } from "@/lib/client-ip";
 import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
 
 /**
@@ -11,7 +12,7 @@ export async function POST(request: Request) {
   const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
   if (!secret) return jsonError(503, "Webhook secret not configured.", "webhook_not_configured");
 
-  const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const ip = clientIpFromHeaders(request.headers); // never the client-controlled first X-Forwarded-For entry
   if (!checkRateLimit(`webhook:${ip}`, RATE_LIMITS.webhook).ok) {
     return jsonError(429, "Too many requests.", "rate_limited");
   }
