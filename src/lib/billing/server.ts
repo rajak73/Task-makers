@@ -1,10 +1,11 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/server";
-import { SupabaseBillingStore, type BillingStore } from "./store";
+import { SupabaseBillingStore, type BillingStore, type RpcClient } from "./store";
 
 let store: BillingStore | null = null;
 
 export function getBillingStore(): BillingStore {
-  store ??= new SupabaseBillingStore(createAdminClient());
+  // Cast: checking the full generic Supabase client against RpcClient is too deep for tsc.
+  store ??= new SupabaseBillingStore(createAdminClient() as unknown as RpcClient);
   return store;
 }

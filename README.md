@@ -38,7 +38,7 @@ The app starts without any keys. Public pages work, protected pages redirect to 
 | `npm run build` / `npm start` | Production build / server |
 | `npm test` | Unit and integration tests (Vitest; the database tests run against PGlite, so no Supabase is needed) |
 | `npm run lint` | ESLint |
-| `npm run typecheck` | `tsc --noEmit` |
+| `npm run typecheck` | `next typegen && tsc --noEmit` (generates Next's route types first) |
 | `npm run check` | Lint, then typecheck, then tests |
 
 ## Environment variables
@@ -55,11 +55,12 @@ See `.env.example`. Never commit real values; `.env*` files other than `.env.exa
 | `CLAUDE_REFUSAL_FALLBACK` | Server | Optional. `off` disables the server-side refusal fallback (see below) |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | **Server only** | Must be test keys (`rzp_test_…`). The key id is sent to the browser for Checkout; the secret never is |
 | `RAZORPAY_WEBHOOK_SECRET` | **Server only** | Secret you set on the webhook in the Razorpay dashboard |
+| `TRUSTED_PROXY_HOPS` | Server | Optional, default `1`. How many proxies append to `X-Forwarded-For` in front of the app (Vercel: 1). The webhook rate limit uses the IP at that position, never the client-controlled first entry |
 
 ## Authentication setup (Supabase)
 
 1. Create a project at [supabase.com](https://supabase.com). From **Project Settings → API**, copy the project URL, the `anon` key and the `service_role` key into `.env.local`.
-2. **Run the migration:** open **SQL Editor**, paste `supabase/migrations/0001_init.sql` and run it. With the Supabase CLI you can instead run `supabase link` and then `supabase db push`.
+2. **Run the migrations:** open **SQL Editor** and run each file in `supabase/migrations/` in order (`0001_init.sql`, then `0002_usage_request_id_per_user.sql`). With the Supabase CLI you can instead run `supabase link` and then `supabase db push`.
 3. **Authentication → URL Configuration:**
    - Site URL: `http://localhost:3000` (your production URL when deployed)
    - Redirect URLs: add `http://localhost:3000/auth/callback` and `http://localhost:3000/auth/confirm`
@@ -106,7 +107,8 @@ Without a key, the workspace shows setup instructions and stays usable for manua
 Everything is configured in **`src/config/billing.ts`**: free tier (10 credits on sign-up), packs, INR prices in paise, and per-action costs (read image 1, solve 2, evaluation task 3, response review 2).
 
 - Credit checks and deductions happen on the server. Before calling Claude, the server **holds** the action's cost (`reserve_credits`), which fails fast when the balance is too low. On success the hold becomes a charge; on any failure it is **refunded** in full. Net effect: only successful requests cost credits.
-- Each submission carries a client-generated `requestId`, which is unique in the database, so a double-click or resubmission can't be charged twice. Holds orphaned by a crash are refunded automatically after 15 minutes.
+- Each submission carries a client-generated `requestId`, which is unique per user in the database, so a double-click or resubmission can't be charged twice. Holds orphaned by a crash are refunded automatically after 15 minutes.
+- If Claude answered but the charge can't be recorded (database briefly unavailable), the server retries twice and then still returns the result; the hold is left pending and the 15-minute sweep refunds it, so a user is never over-charged.
 - Every balance change is written to `credit_ledger` for auditing.
 
 ## Privacy: what is stored
@@ -151,4 +153,7 @@ tests/                       # vitest (+ PGlite for the real SQL)
 - **Webhook idempotency:** retries, `payment.captured` + `order.paid`, webhook after verify, amount mismatch, and failures.
 - **RLS:** cross-user reads, direct balance edits and direct function calls are all denied.
 - **Input validation:** image type/size/magic bytes and request schemas.
-- **AI route pipeline:** 401/400/402/409/429 responses, and that failed Claude calls are not charged.
+- **AI route pipeline:** 401/400/402/409/429 responses, that failed Claude calls are not charged, and that a failed charge write after a successful call still returns the result.
+- **Client IP and security headers:** spoofed `X-Forwarded-For` entries are ignored; every route sends clickjacking, MIME-sniffing and referrer protection.
+
+CI (`.github/workflows/ci.yml`) runs `npm ci`, `npm run check` and `npm run build` on every push and pull request.

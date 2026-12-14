@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { SqlBillingStore } from "@/lib/billing/store";
@@ -20,7 +20,11 @@ grant usage on schema public to anon, authenticated, service_role;
 export async function createTestDb() {
   const db = new PGlite();
   await db.exec(SUPABASE_SHIM);
-  await db.exec(readFileSync(path.join(process.cwd(), "supabase/migrations/0001_init.sql"), "utf8"));
+  // Apply every migration in order, like `supabase db push`.
+  const dir = path.join(process.cwd(), "supabase/migrations");
+  for (const file of readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) {
+    await db.exec(readFileSync(path.join(dir, file), "utf8"));
+  }
   const store = new SqlBillingStore((sql, params) => db.query(sql, params) as Promise<{ rows: Record<string, unknown>[] }>);
   return { db, store };
 }

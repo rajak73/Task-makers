@@ -62,6 +62,22 @@ describe("credit accounting", () => {
     expect(await balance(A)).toBe(3);
   });
 
+  test("request ids are per user: another user's id never blocks yours", async () => {
+    await store.ensureProfile(B, "b@example.com", 5);
+    expect(await store.reserveCredits(A, "req-shared-01", "solve", 2)).toBe("reserved");
+    expect(await store.reserveCredits(B, "req-shared-01", "solve", 2)).toBe("reserved");
+    expect(await store.settleUsage(B, "req-shared-01", false)).toBe("refunded");
+    expect(await balance(A)).toBe(3);
+    expect(await balance(B)).toBe(5);
+    expect(await store.reserveCredits(A, "req-shared-01", "solve", 2)).toBe("duplicate");
+  });
+
+  test("the balance can be read without touching the profile", async () => {
+    await store.reserveCredits(A, "req-bal-01", "solve", 2);
+    expect(await store.getCredits(A)).toBe(3);
+    expect(await store.getCredits(B)).toBeNull();
+  });
+
   test("insufficient balance is rejected without charging", async () => {
     expect(await store.reserveCredits(A, "req-big-01", "eval_task", 6)).toBe("insufficient");
     expect(await balance(A)).toBe(5);
