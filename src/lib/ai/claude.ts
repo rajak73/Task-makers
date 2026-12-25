@@ -7,7 +7,11 @@ import { HttpError } from "@/lib/http";
 import type { ValidImage } from "@/lib/validation/image";
 /** Thinking counts toward max_tokens; leave room for it plus the answer. */
 const MAX_TOKENS = 32_000;
-const REQUEST_TIMEOUT_MS = 4 * 60_000;
+/**
+ * Every AI route has `maxDuration = 300` s. Stop the call, SDK retries included, well before that,
+ * so the route can still refund the credit hold and return a clear error instead of being killed.
+ */
+export const CLAUDE_DEADLINE_MS = 270_000;
 
 let client: Anthropic | null = null;
 
@@ -19,7 +23,7 @@ function getClient(): Anthropic {
       "ai_not_configured",
     );
   }
-  client ??= new Anthropic({ timeout: REQUEST_TIMEOUT_MS, maxRetries: 2 });
+  client ??= new Anthropic();
   return client;
 }
 
@@ -55,15 +59,18 @@ export async function callClaude<S extends z.ZodType>(opts: {
 
   let message: Anthropic.Beta.BetaMessage;
   try {
-    const stream = anthropic.beta.messages.stream({
-      model: CLAUDE_MODEL,
-      max_tokens: MAX_TOKENS,
-      thinking: { type: "adaptive" },
-      output_config: { effort: CLAUDE_EFFORT, format },
-      system: opts.system,
-      messages: [{ role: "user", content }],
-      ...(fallbackEnabled() ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
-    });
+    const stream = anthropic.beta.messages.stream(
+      {
+        model: CLAUDE_MODEL,
+        max_tokens: MAX_TOKENS,
+        thinking: { type: "adaptive" },
+        output_config: { effort: CLAUDE_EFFORT, format },
+        system: opts.system,
+        messages: [{ role: "user", content }],
+        ...(fallbackEnabled() ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
+      },
+      { signal: AbortSignal.timeout(CLAUDE_DEADLINE_MS) },
+    );
     message = await stream.finalMessage();
   } catch (err) {
     throw mapAnthropicError(err);
@@ -107,7 +114,7 @@ export async function callClaude<S extends z.ZodType>(opts: {
 
 export function mapAnthropicError(err: unknown): HttpError {
   if (err instanceof HttpError) return err;
-  if (err instanceof Anthropic.APIConnectionTimeoutError) {
+  if (err instanceof Anthropic.APIConnectionTimeoutError || err instanceof Anthropic.APIUserAbortError) {
     return new HttpError(504, "Claude took too long to respond. Please try again. You were not charged.", "ai_timeout");
   }
   if (err instanceof Anthropic.APIConnectionError) {
