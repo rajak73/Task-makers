@@ -98,13 +98,16 @@ describe("AI route pipeline", () => {
     ensure.mockRestore();
   });
 
-  test("a failed Claude call is not charged", async () => {
+  test("a timed-out Claude call is not charged and its hold is released at once", async () => {
     const run = async () => {
       throw new HttpError(504, "timeout", "ai_timeout");
     };
-    const res = await handleAiRequest(req(validBody()), { action: "solve", schema: SolveRequest, run });
+    const res = await handleAiRequest(req(validBody("req-timeout-01")), { action: "solve", schema: SolveRequest, run });
     expect(res.status).toBe(504);
+    expect((await res.json()).error.code).toBe("ai_timeout");
     expect(await balance()).toBe(3);
+    const usage = await db.query<{ status: string }>("select status from public.usage_events where request_id = 'req-timeout-01'");
+    expect(usage.rows[0].status).toBe("refunded");
   });
 
   test("resubmitting the same request id is rejected and not charged again", async () => {
