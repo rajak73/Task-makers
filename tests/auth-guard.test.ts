@@ -35,6 +35,7 @@ describe("route classification", () => {
   test("auth pages", () => {
     expect(isAuthPage("/login")).toBe(true);
     expect(isAuthPage("/reset-password")).toBe(false);
+    expect(isAuthPage("/forgot-password")).toBe(false);
   });
   test("safeNextPath blocks open redirects", () => {
     expect(safeNextPath("/billing")).toBe("/billing");
@@ -72,6 +73,16 @@ describe("proxy", () => {
     mockUser = { id: "u1" };
     const res = await run("/workspace");
     expect(res.headers.get("location")).toBeNull();
+  });
+
+  test("sends signed-in users from sign-in to the workspace, but lets them reach forgot-password", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "http://supabase.test");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", "anon");
+    mockUser = { id: "u1" };
+    const login = await run("/login");
+    expect(new URL(login.headers.get("location")!).pathname).toBe("/workspace");
+    const forgot = await run("/forgot-password");
+    expect(forgot.headers.get("location")).toBeNull();
   });
 
   test("public pages stay public", async () => {

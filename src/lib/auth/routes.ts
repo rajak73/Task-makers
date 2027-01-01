@@ -1,7 +1,9 @@
 /** Route classification shared by the proxy and tests. */
 
 export const PROTECTED_PREFIXES = ["/workspace", "/billing", "/account"] as const;
-export const AUTH_PAGES = ["/login", "/signup", "/forgot-password"] as const;
+// Signed-in users are sent from these to /workspace. /forgot-password is not one of them:
+// the account page's "Change password" button sends signed-in users there for a reset link.
+export const AUTH_PAGES = ["/login", "/signup"] as const;
 
 function matchesPrefix(pathname: string, prefix: string): boolean {
   return pathname === prefix || pathname.startsWith(`${prefix}/`);

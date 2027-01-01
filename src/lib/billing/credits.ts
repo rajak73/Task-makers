@@ -47,8 +47,8 @@ export async function runChargedAction<T>(opts: {
   }
   // The model already answered: a failure to record the charge must not cost the user the
   // result. Retry briefly; if it still fails, return the result anyway. The hold stays pending
-  // and the stale-hold sweep in reserve_credits refunds it after 15 minutes (the user is never
-  // over-charged, at worst this one action is free).
+  // and the stale-hold sweep in reserve_credits refunds it on the user's next reservation once
+  // it is 15 minutes old (the user is never over-charged, at worst this one action is free).
   const settled = await settleWithRetry(store, userId, requestId);
   return { result, charged: cost, settled };
 }
@@ -63,7 +63,7 @@ async function settleWithRetry(store: BillingStore, userId: string, requestId: s
       return true;
     } catch (err) {
       if (attempt >= SETTLE_RETRY_DELAYS_MS.length) {
-        console.error(`Failed to settle credit hold for request ${requestId}; the 15-minute sweep will refund it`, err);
+        console.error(`Failed to settle credit hold for request ${requestId}; the user's next reservation will refund it once it is 15 minutes old`, err);
         return false;
       }
       await new Promise((resolve) => setTimeout(resolve, SETTLE_RETRY_DELAYS_MS[attempt]));
