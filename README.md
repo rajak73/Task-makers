@@ -72,7 +72,7 @@ See `.env.example`. Never commit real values; `.env*` files other than `.env.exa
 ### How authorization works
 
 - `src/proxy.ts` refreshes the session and redirects signed-out users away from `/workspace`, `/billing` and `/account`. It is a convenience, not the security boundary.
-- Every API route calls `requireApiUser()`, which checks the user server-side and requires a verified email.
+- Every API route calls `requireApiUser()` (the AI routes through the shared `handleAiRequest()` pipeline), which checks the user server-side and requires a verified email. Two routes are public on purpose: `GET /api/health` (configuration booleans only) and `POST /api/webhooks/razorpay`, which is checked with its `X-Razorpay-Signature` instead.
 - **Database:** RLS is enabled on every table. Signed-in users can only `SELECT` their own profile, payments and usage rows. They have no `INSERT`/`UPDATE`/`DELETE` rights at all. Balances and payments change only through `SECURITY DEFINER` SQL functions executable solely by `service_role`. Tests cover this in `tests/billing-db.test.ts`.
 
 ## Anthropic Claude setup
@@ -107,8 +107,8 @@ Without a key, the workspace shows setup instructions and stays usable for manua
 Everything is configured in **`src/config/billing.ts`**: free tier (10 credits on sign-up), packs, INR prices in paise, and per-action costs (read image 1, solve 2, evaluation task 3, response review 2).
 
 - Credit checks and deductions happen on the server. Before calling Claude, the server **holds** the action's cost (`reserve_credits`), which fails fast when the balance is too low. On success the hold becomes a charge; on any failure it is **refunded** in full. Net effect: only successful requests cost credits.
-- Each submission carries a client-generated `requestId`, which is unique per user in the database, so a double-click or resubmission can't be charged twice. Holds orphaned by a crash are refunded automatically after 15 minutes.
-- If Claude answered but the charge can't be recorded (database briefly unavailable), the server retries twice and then still returns the result; the hold is left pending and the 15-minute sweep refunds it, so a user is never over-charged.
+- Each submission carries a client-generated `requestId`, which is unique per user in the database, so a double-click or resubmission can't be charged twice. A hold orphaned by a crash is not refunded on a timer: the user's next `reserve_credits` call first refunds any of their holds older than 15 minutes, then checks the balance. Until then the held credits are missing from the balance.
+- If Claude answered but the charge can't be recorded (database briefly unavailable), the server retries twice and then still returns the result; the hold is left pending and is refunded the same way by the user's next request once it is 15 minutes old, so a user is never over-charged.
 - Every balance change is written to `credit_ledger` for auditing.
 
 ## Privacy: what is stored
@@ -156,4 +156,4 @@ tests/                       # vitest (+ PGlite for the real SQL)
 - **AI route pipeline:** 401/400/402/409/429 responses, that failed Claude calls are not charged, and that a failed charge write after a successful call still returns the result.
 - **Client IP and security headers:** spoofed `X-Forwarded-For` entries are ignored; every route sends clickjacking, MIME-sniffing and referrer protection.
 
-CI (`.github/workflows/ci.yml`) runs `npm ci`, `npm run check` and `npm run build` on every push and pull request.
+CI (`.github/workflows/ci.yml`) runs `npm ci`, `npm run check` and `npm run build` on pushes to `main` and on pull requests.
